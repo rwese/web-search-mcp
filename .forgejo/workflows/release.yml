@@ -17,17 +17,17 @@ permissions:
   contents: write
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: wze-websearch-stable-release
   cancel-in-progress: false
 
 jobs:
   release:
     runs-on: docker
     container:
-      image: node:22-bookworm
+      image: node:24.13.0-bookworm@sha256:1de022d8459f896fff2e7b865823699dc7a8d5567507e8b87b14a7442e07f206
     steps:
       - name: Check out the repository
-        uses: https://data.forgejo.org/actions/checkout@v4
+        uses: https://data.forgejo.org/actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -39,7 +39,10 @@ jobs:
           # package.json's packageManager field is the single source of the
           # pnpm version; never hardcode a second copy here.
           PNPM_VERSION="$(jq -r '.packageManager | sub("^pnpm@"; "")' package.json)"
-          npm install -g "pnpm@$PNPM_VERSION"
+          test "$PNPM_VERSION" = 11.25.0
+          curl -fsSLo /tmp/pnpm.tgz "https://registry.npmjs.org/pnpm/-/pnpm-$PNPM_VERSION.tgz"
+          node -e 'const fs=require("node:fs"),c=require("node:crypto");if(c.createHash("sha512").update(fs.readFileSync("/tmp/pnpm.tgz")).digest("base64")!=="XN6SW08HX3Jetx+64YpC/+eEUkeJ8ZthxzHLhyHsKKruFg4BqNWvT+2ypCzb8wDv4j2zVrDUoXtNY+EfirfJVg==")process.exit(1)'
+          npm install -g /tmp/pnpm.tgz
           pnpm --version
 
       - name: Install dependencies
@@ -79,3 +82,66 @@ jobs:
           RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN }}
           RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
         run: ./scripts/release.sh "$VERSION" $PUBLISH
+
+  image:
+    needs: [release]
+    if: github.event_name == 'push'
+    runs-on: docker
+    timeout-minutes: 30
+    container:
+      image: docker-cache.void.cold.at/library/docker@sha256:bd856b0b9684b059ef942f0bfe9f3c4246358637a778c29e66e4e74e995ed606
+    env:
+      DOCKER_HOST: unix:///var/run/docker.sock
+      DOCKER_BUILDKIT: '1'
+    steps:
+      - name: Fetch the verified source by immutable commit
+        env:
+          REVISION: ${{ github.sha }}
+        run: |
+          set -eu
+          docker version
+          wget -qO /tmp/source.tar.gz "https://git.void.cold.at/ai-factory/wze-websearch/archive/$REVISION.tar.gz"
+          tar -xzf /tmp/source.tar.gz --strip-components=1
+
+      - name: Build and smoke-test linux/amd64
+        env:
+          VERSION_TAG: ${{ github.ref_name }}
+          REVISION: ${{ github.sha }}
+        run: |
+          set -eu
+          version="${VERSION_TAG#v}"
+          docker build --platform linux/amd64 --load \
+            --label "org.opencontainers.image.source=https://git.void.cold.at/ai-factory/wze-websearch" \
+            --label "org.opencontainers.image.version=$version" \
+            --label "org.opencontainers.image.revision=$REVISION" \
+            -t wze-websearch:candidate .
+          docker run --rm -i --read-only --tmpfs /tmp --cap-drop ALL \
+            --security-opt no-new-privileges --entrypoint node \
+            wze-websearch:candidate --input-type=module < scripts/image-smoke.mjs
+
+      - name: Authenticate and publish monotonic stable channel
+        env:
+          RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+          VERSION_TAG: ${{ github.ref_name }}
+          REVISION: ${{ github.sha }}
+        run: |
+          set -eu
+          : "${RELEASE_TOKEN:?organization release token required}"
+          export DOCKER_CONFIG="$(mktemp -d)"
+          publisher=""
+          cleanup() {
+            if [ -n "$publisher" ]; then docker rm -f "$publisher" >/dev/null 2>&1 || true; fi
+            rm -rf "$DOCKER_CONFIG"
+          }
+          trap cleanup EXIT INT TERM
+          printf '%s' "$RELEASE_TOKEN" | docker login git.void.cold.at --username ai-factory-bot --password-stdin
+          unset RELEASE_TOKEN
+          publisher="$(docker create --user 0:0 --entrypoint node \
+            -v /var/run/docker.sock:/var/run/docker.sock \
+            -e VERSION="${VERSION_TAG#v}" -e REVISION="$REVISION" \
+            wze-websearch:candidate /tmp/publish-image.mjs)"
+          docker cp /usr/local/bin/docker "$publisher:/usr/local/bin/docker"
+          docker cp "$DOCKER_CONFIG" "$publisher:/root/.docker"
+          docker cp scripts/publish-image.mjs "$publisher:/tmp/publish-image.mjs"
+          docker start -a "$publisher"
+          test "$(docker inspect --format '{{.State.ExitCode}}' "$publisher")" = 0

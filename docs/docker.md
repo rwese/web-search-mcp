@@ -1,8 +1,25 @@
 # Deploy the MCP server with Docker
 
 Requires Docker Engine with BuildKit and Docker Compose v2. Build from a
-checkout of a release tag for reproducibility. No prebuilt registry image is
-published; Compose builds the image locally.
+checkout of a release tag for local builds. `compose.yaml` builds locally;
+production operators can instead pull the stable release channel:
+
+```sh
+docker pull git.void.cold.at/ai-factory/wze-websearch:latest
+```
+
+`latest` means the newest passing stable release, never arbitrary `main` or
+prerelease commits. Version tags use `vX.Y.Z`; pin a digest for rollback.
+The baseline platform is `linux/amd64` (x86_64). No ARM image is promised.
+Image access follows the existing public ai-factory package namespace; anonymous
+pulls must be verified during rollout, or use a package-read-only Forgejo token.
+Never give a deployment the CI publishing token.
+
+For automatic updates, ops must replace the local-build image reference with the
+registry channel and configure a host-owned pull/recreate watcher. Neither
+Compose's restart policy nor the application self-updater pulls new images.
+This repository publishes the channel; it does not install a watcher or modify
+NAS/Tailscale policy. Preserve the existing loopback binding and session volume.
 
 ## Compose
 

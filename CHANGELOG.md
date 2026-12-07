@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-07
+
+### Added
+
+- Stable release OCI images with gated `latest` promotion, immutable versions, and synthetic MCP runtime checks.
+
+### Fixed
+
+- Recognize the configured MacBook source-tag signing identity in release verification.
+
 ## [0.9.0] - 2026-11-09
 
 ### Added

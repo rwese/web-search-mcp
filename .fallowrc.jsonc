@@ -3,7 +3,7 @@
   // pi loads this extension from package.json's "pi.extensions" field, which
   // fallow's package.json parser does not read — declare it as an entry point
   // so its transitive imports are not reported as unused.
-  "entry": ["extensions/index.ts"],
+  "entry": ["extensions/index.ts", "scripts/image-smoke.mjs", "scripts/publish-image.mjs"],
   // The test signer deliberately mirrors the SSHSIG string encoding used by
   // the verifier; sharing source code with tests would weaken the fixture.
   "duplicates": {

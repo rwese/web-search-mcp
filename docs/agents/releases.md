@@ -112,6 +112,42 @@ with `scripts/install.sh` so the developer machine matches `main`.
    `scripts/release.sh 0.8.0` (verify) or
    `scripts/release.sh 0.8.0 --publish`.
 
+## OCI stable release channel
+
+Story: operators can track the newest passing stable MCP image without deploying
+untested main commits. `.forgejo/workflows/release.yml` serializes every stable
+release in one concurrency group. The image job requires successful signed-tag
+verification, all quality gates, and portable release publication first. It
+builds `linux/amd64`, embeds OCI source/version/revision labels, then executes
+`scripts/image-smoke.mjs` inside the actual hardened image: HTTP initialization,
+`tools/list`, and `search` against an isolated synthetic backend.
+
+Only after those gates does `scripts/publish-image.mjs` authenticate registry
+readback, publish `git.void.cold.at/ai-factory/wze-websearch:vX.Y.Z`, and promote
+that exact digest to `latest`. Existing version tags are never overwritten;
+reruns fail closed. Existing latest version must be strictly older, preventing
+old-tag reruns from rolling the channel backward. Registry errors fail closed.
+The workflow mutex is required: do not run the publisher outside that workflow.
+Only this workflow may write this package's version/channel refs.
+
+The org `RELEASE_TOKEN` is the established ai-factory-bot release/package writer;
+it is injected only into the publication step. No deployment credentials belong
+in the image. Package visibility remains the existing org/repository policy.
+Deployment readers need only anonymous public pull or a package-read-only token.
+
+If publication fails after the immutable version push, do not delete the version
+or move its source tag. Inspect the failed run and registry digest. Promotion
+recovery requires a reviewed forward workflow change that verifies the existing
+version digest/source/platform and all original gates before moving latest;
+a normal rebuild/rerun intentionally cannot overwrite it. Until then the previous
+latest remains the supported channel. Record the run, version and digest in the
+operator rollout evidence. Never promote a release whose required job failed.
+
+The signed source allowlist includes the existing MacBook signing identity
+(`wese@nope.at`); this fixes the v0.9.0 verification failure without moving its
+historical tag. Container self-updates remain disabled; the host watcher owns
+pull/recreate and must preserve sessions. See `docs/docker.md`.
+
 ## Install layout
 
 ```
