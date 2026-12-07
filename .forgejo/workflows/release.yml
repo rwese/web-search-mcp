@@ -139,7 +139,11 @@ jobs:
           publisher="$(docker create --user 0:0 --entrypoint node \
             -v /var/run/docker.sock:/var/run/docker.sock \
             -e VERSION="${VERSION_TAG#v}" -e REVISION="$REVISION" \
+            -e SSL_CERT_FILE=/tmp/registry-ca.crt \
             wze-websearch:candidate /tmp/publish-image.mjs)"
+          # Use the runner image's existing CA trust for the Go registry client;
+          # the minimal app image has Node trust, not a system Go CA bundle.
+          docker cp /etc/ssl/certs/ca-certificates.crt "$publisher:/tmp/registry-ca.crt"
           docker cp /usr/local/bin/docker "$publisher:/usr/local/bin/docker"
           docker cp "$DOCKER_CONFIG" "$publisher:/root/.docker"
           docker cp scripts/publish-image.mjs "$publisher:/tmp/publish-image.mjs"
